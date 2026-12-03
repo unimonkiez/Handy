@@ -1,3 +1,4 @@
+use crate::managers::model::hf_search::{self, HfRepoFiles, HfRepoResult};
 use crate::managers::model::{ModelInfo, ModelManager, RetiredModel, LANGUAGE_DETECTOR_ID};
 use crate::managers::transcription::{ModelStateEvent, TranscriptionManager};
 use crate::notices::{self, NoticeSource};
@@ -260,5 +261,41 @@ pub async fn cancel_download(
 ) -> Result<(), String> {
     model_manager
         .cancel_download(&model_id)
+        .map_err(|e| e.to_string())
+}
+
+/// Search the Hugging Face Hub for models Handy can run (GGUF, or whisper.cpp
+/// GGML `.bin`). A repo id or Hub URL is also looked up directly.
+#[tauri::command]
+#[specta::specta]
+pub async fn search_hf_models(query: String) -> Result<Vec<HfRepoResult>, String> {
+    hf_search::search(&query).await.map_err(|e| {
+        error!("Hugging Face search failed for {:?}: {:#}", query, e);
+        format!("{:#}", e)
+    })
+}
+
+/// A Hugging Face repo's loadable files with sizes, at its current commit.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_hf_repo_files(repo_id: String) -> Result<HfRepoFiles, String> {
+    hf_search::repo_files(&repo_id).await.map_err(|e| {
+        error!("Listing Hugging Face repo {} failed: {:#}", repo_id, e);
+        format!("{:#}", e)
+    })
+}
+
+/// Add a Hugging Face file to the model list; download it with `download_model`.
+#[tauri::command]
+#[specta::specta]
+pub fn add_hf_model(
+    model_manager: State<'_, Arc<ModelManager>>,
+    repo_id: String,
+    revision: String,
+    filename: String,
+    size_mb: u64,
+) -> Result<ModelInfo, String> {
+    model_manager
+        .register_hf_model(&repo_id, &revision, &filename, size_mb)
         .map_err(|e| e.to_string())
 }

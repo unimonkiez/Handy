@@ -376,7 +376,7 @@ export const ModelTable: React.FC<ModelTableProps> = ({
                   {s.after}
                 </section>
               ))}
-            {!empty && footer && (
+            {footer && (
               <div className="-mx-[6px] mt-[6px] flex-none border-t border-line px-[6px] pt-[8px]">
                 {footer}
               </div>

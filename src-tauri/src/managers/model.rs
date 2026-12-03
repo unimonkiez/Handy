@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 mod download;
+pub mod hf_search;
 
 use download::{
     HttpDownloadOutcome, RateMeter, DOWNLOAD_STALL_TIMEOUT, PROGRESS_THROTTLE, PROGRESS_TICK,
@@ -1729,7 +1730,9 @@ impl ModelManager {
 
                 for file in files.flatten() {
                     let fname = file.file_name().to_string_lossy().to_string();
-                    if !fname.ends_with(".gguf") || !file.path().is_file() {
+                    let is_ggml_bin =
+                        fname.ends_with(".bin") && hf_search::is_loadable_file(&repo_id, &fname);
+                    if !(fname.ends_with(".gguf") || is_ggml_bin) || !file.path().is_file() {
                         continue;
                     }
                     if known_hf.contains(&(repo_id.clone(), fname.clone())) {
@@ -1763,19 +1766,32 @@ impl ModelManager {
                     }
 
                     let path = snapshot.join(&fname);
-                    let probe = prober.probe_file(&path);
-                    // Only surface models transcribe-cpp recognises.
-                    if probe.verdict != Compatibility::Compatible {
-                        continue;
-                    }
+                    // Legacy whisper.cpp `.bin` files have no GGUF header to
+                    // probe; transcribe-cpp reconciles their capabilities at
+                    // load, as for a `.bin` dropped in the models dir.
+                    let probe = if is_ggml_bin {
+                        CapabilityProbe::default()
+                    } else {
+                        let probe = prober.probe_file(&path);
+                        // Only surface models transcribe-cpp recognises.
+                        if probe.verdict != Compatibility::Compatible {
+                            continue;
+                        }
+                        probe
+                    };
                     let caps = local_caps(&probe);
 
                     let size_mb = path
                         .metadata()
                         .map(|m| m.len() / (1024 * 1024))
                         .unwrap_or(0);
-                    let display = probed_display_name(&probe)
-                        .unwrap_or_else(|| fname.trim_end_matches(".gguf").to_string());
+                    let display = probed_display_name(&probe).unwrap_or_else(|| {
+                        if is_ggml_bin {
+                            hf_search::display_name(&repo_id, &fname)
+                        } else {
+                            fname.trim_end_matches(".gguf").to_string()
+                        }
+                    });
 
                     info!("Discovered HF cache model: {} ({})", model_id, repo_id);
                     available_models.insert(
@@ -1807,6 +1823,73 @@ impl ModelManager {
                 }
             }
         }
+    }
+
+    /// Add a file found by a Hugging Face search to the model list so it can
+    /// be downloaded like any other Hub model. The id is `repo/filename`, the
+    /// same id HF-cache discovery gives the file once it's on disk, so the
+    /// selection survives a restart. Returns the (possibly existing) entry.
+    pub fn register_hf_model(
+        &self,
+        repo_id: &str,
+        revision: &str,
+        filename: &str,
+        size_mb: u64,
+    ) -> Result<ModelInfo> {
+        if !hf_search::is_loadable_file(repo_id, filename) {
+            return Err(anyhow::anyhow!(
+                "{} isn't a GGUF or whisper.cpp GGML file Handy can load",
+                filename
+            ));
+        }
+        if revision.is_empty() || !revision.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(anyhow::anyhow!("Invalid revision: {}", revision));
+        }
+
+        // A catalog file keeps its catalog id and metadata.
+        let info = if let Some((desc, quant_file)) =
+            crate::catalog::file_in_catalog(filename, Some(repo_id))
+        {
+            desc.to_model_info_for_file(quant_file, &DiskStatus::default())
+        } else {
+            ModelInfo {
+                id: format!("{}/{}", repo_id, filename),
+                name: hf_search::display_name(repo_id, filename),
+                description: format!("From Hugging Face: {}", repo_id),
+                filename: filename.to_string(),
+                source: ModelSource::HuggingFace {
+                    repo_id: repo_id.to_string(),
+                    revision: revision.to_string(),
+                },
+                size_mb,
+                is_downloaded: false,
+                is_downloading: false,
+                partial_size: 0,
+                accuracy_score: 0.0,
+                speed_score: 0.0,
+                supports_translation: false,
+                is_recommended: false,
+                supported_languages: Vec::new(),
+                supports_language_selection: false,
+                is_custom: false,
+                supports_streaming: false,
+                supports_language_detection: false,
+            }
+        };
+
+        let id = info.id.clone();
+        {
+            let mut models = self.available_models.lock().unwrap();
+            if let Some(existing) = models.get(&id) {
+                return Ok(existing.clone());
+            }
+            models.insert(id.clone(), info);
+        }
+        self.update_download_status()?;
+        let _ = self.app_handle.emit("models-updated", ());
+        info!("Registered Hugging Face model {}", id);
+        self.get_model_info(&id)
+            .ok_or_else(|| anyhow::anyhow!("Model vanished after registering: {}", id))
     }
 
     /// Download a Hugging Face-sourced model into the shared HF cache via
@@ -3383,5 +3466,34 @@ mod tests {
             !models.contains_key("someone/llama-7b/llama-q8.gguf"),
             "non-ASR gguf must be ignored"
         );
+    }
+
+    #[test]
+    fn test_discover_hf_cache_finds_whisper_cpp_bin() {
+        // A whisper.cpp GGML `.bin` from a Hugging Face search keeps the id it
+        // was registered under, so the selection survives a restart.
+        let cache = TempDir::new().unwrap();
+        let repo = "ivrit-ai/whisper-large-v3-turbo-ggml";
+        let path = add_cached_model(cache.path(), repo, "main", "ggml-model.bin");
+        fs::write(&path, b"ggml").unwrap();
+        // A CTranslate2 `model.bin` must not be mistaken for one.
+        let ct2 = add_cached_model(
+            cache.path(),
+            "ivrit-ai/whisper-large-v3-turbo-ct2",
+            "main",
+            "model.bin",
+        );
+        fs::write(&ct2, b"ct2").unwrap();
+
+        let mut models = HashMap::new();
+        ModelManager::discover_hf_cache_models_in(cache.path(), &mut models);
+
+        let m = models
+            .get("ivrit-ai/whisper-large-v3-turbo-ggml/ggml-model.bin")
+            .expect("ggml .bin is discovered");
+        assert!(m.is_downloaded);
+        assert_eq!(m.name, "whisper-large-v3-turbo-ggml");
+        assert!(matches!(&m.source, ModelSource::HuggingFace { repo_id, .. } if repo_id == repo));
+        assert!(!models.keys().any(|id| id.contains("-ct2")));
     }
 }

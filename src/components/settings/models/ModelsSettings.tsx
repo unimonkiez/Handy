@@ -13,6 +13,7 @@ import RetiredModelsNotice from "./RetiredModelsNotice";
 import { ModelRow } from "./ModelRow";
 import { Legend } from "./Legend";
 import { useModelEntries } from "./modelEntries";
+import { HuggingFaceSearch } from "./HuggingFaceSearch";
 
 /** Past this many models on disk, the rest fold under "Show N more". */
 const YOURS_LIMIT = 5;
@@ -165,14 +166,20 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
         renderRow={(e) => <ModelRow key={e.id} entry={e} />}
         actionsHead={<Legend tier={facts.tier} />}
         footer={
-          !searching &&
-          lists.untested.length > 0 && (
-            <Note>
-              {t("settings.models.untestedHidden", {
-                count: lists.untested.length,
-              })}
-            </Note>
-          )
+          searching
+            ? filters.query.trim() && (
+                <HuggingFaceSearch
+                  query={filters.query}
+                  onSearch={(query) => setFilters((f) => ({ ...f, query }))}
+                />
+              )
+            : lists.untested.length > 0 && (
+                <Note>
+                  {t("settings.models.untestedHidden", {
+                    count: lists.untested.length,
+                  })}
+                </Note>
+              )
         }
         thinEdge
       />

@@ -431,6 +431,21 @@
       "rescan": {
         "label": "Rescan",
         "tooltip": "Rescan for models added to the models folder or Hugging Face cache outside Handy"
+      },
+      "hf": {
+        "title": "Hugging Face",
+        "formats": "Showing GGUF and whisper.cpp GGML files from huggingface.co. These aren’t tested with Handy.",
+        "noResults": "No models Handy can run match “{{query}}” on Hugging Face.",
+        "error": "Couldn’t search Hugging Face: {{error}}",
+        "repoLine_one": "{{count}} file · {{downloads}} downloads",
+        "repoLine_other": "{{count}} files · {{downloads}} downloads",
+        "restricted": "Gated or private. Handy only downloads public models.",
+        "unsupported": "Handy can’t run this format: {{format}}.",
+        "unknownFormat": "no GGUF or GGML files",
+        "trySibling": "Try {{repo}}",
+        "openPage": "Open on Hugging Face",
+        "use": "Use",
+        "inUse": "In use"
       }
     },
     "languages": {

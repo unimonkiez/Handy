@@ -798,6 +798,40 @@ async rescanLocalModels() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Search the Hugging Face Hub for models Handy can run (GGUF, or whisper.cpp
+ * GGML `.bin`). A repo id or Hub URL is also looked up directly.
+ */
+async searchHfModels(query: string) : Promise<Result<HfRepoResult[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("search_hf_models", { query }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A Hugging Face repo's loadable files with sizes, at its current commit.
+ */
+async getHfRepoFiles(repoId: string) : Promise<Result<HfRepoFiles, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_hf_repo_files", { repoId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Add a Hugging Face file to the model list; download it with `download_model`.
+ */
+async addHfModel(repoId: string, revision: string, filename: string, sizeMb: number) : Promise<Result<ModelInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_hf_model", { repoId, revision, filename, sizeMb }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async updateMicrophoneMode(alwaysOn: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_microphone_mode", { alwaysOn }) };
@@ -1208,6 +1242,35 @@ export type ChineseScript =
 export type ClipboardHandling = "dont_modify" | "copy_to_clipboard"
 export type CustomSounds = { start: boolean; stop: boolean }
 export type GpuDeviceOption = { id: string; name: string; total_vram_mb: number }
+/**
+ * A loadable file in a repo, with its size, ready to register.
+ */
+export type HfRepoFile = { filename: string; size_mb: number }
+/**
+ * A repo's loadable files at a pinned commit.
+ */
+export type HfRepoFiles = { repo_id: string; 
+/**
+ * Commit the files were listed at; downloads pin to it.
+ */
+revision: string; files: HfRepoFile[] }
+/**
+ * One repository in a search, with the files Handy could run from it.
+ */
+export type HfRepoResult = { repo_id: string; downloads: number; likes: number; last_modified: string | null; 
+/**
+ * Root-level files transcribe-cpp can load; empty when the repo was
+ * looked up directly but holds none (e.g. a CTranslate2 conversion).
+ */
+files: string[]; 
+/**
+ * Gated or private: the public API can't download from it.
+ */
+restricted: boolean; 
+/**
+ * A short hint about what the repo holds when it has no loadable files.
+ */
+format_hint: string | null }
 export type HistoryEntry = { id: number; file_name: string; timestamp: number; saved: boolean; title: string; transcription_text: string; post_processed_text: string | null; post_process_prompt: string | null; post_process_requested: boolean; 
 /**
  * The name of the file this entry was transcribed from; `None` for a
